@@ -5,6 +5,10 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+env:
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  ANDROID_HOME: /usr/local/lib/android/sdk
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -23,12 +27,19 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - uses: android-actions/setup-android@v3
-
-      - name: SDK components
+      - name: SDK and NDK
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
+          SM="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SM" --licenses > /dev/null 2>&1 || true
+          "$SM" --install "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
+          VER=$(ls "$ANDROID_SDK_ROOT/ndk" 2>/dev/null | head -1)
+          if [ -z "$VER" ]; then
+            VER=27.0.12077973
+            "$SM" --install "ndk;$VER" > /dev/null 2>&1 || true
+          fi
+          echo "NDK_VER=$VER" >> "$GITHUB_ENV"
+          echo "Using NDK: $VER"
+          ls "$ANDROID_SDK_ROOT/ndk"
 
       - name: Clone engine
         run: |
@@ -40,7 +51,8 @@ jobs:
         run: |
           rm -rf engine/app/src/main/java engine/app/src/main/res engine/app/src/main/assets
           cp -r overlay/app/. engine/app/
-          sed -i 's/29.0.13846066/27.0.12077973/g' engine/Bcore/build.gradle
+          sed -i "s/29.0.13846066/${NDK_VER}/g" engine/Bcore/build.gradle
+          grep -n "ndkVersion" engine/Bcore/build.gradle || true
           mkdir -p engine/app/src/main/assets
           if [ -f gameguardian.apk ]; then cp gameguardian.apk engine/app/src/main/assets/gameguardian.apk; fi
 
@@ -49,7 +61,7 @@ jobs:
           gradle-version: '8.13'
 
       - name: Assemble
-        run: gradle -p engine :app:assembleRelease --stacktrace
+        run: gradle -p engine :app:assembleRelease --stacktrace --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
