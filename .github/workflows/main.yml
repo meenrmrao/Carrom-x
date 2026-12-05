@@ -17,58 +17,69 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Download Repository
+      # 1. Checkout
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # 2. Java Setup
-      - name: Setup Java 21
+      # 2. Java 21
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      # 3. Android SDK Setup
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      # 4. Accept Android Licenses
-      - name: Accept SDK Licenses
+      # 3. Android SDK Environment
+      # android-actions/setup-android intentionally removed
+      - name: Configure Android SDK
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
 
-      # 5. Install Android SDK and NDK
-      - name: Install SDK Components
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      # 4. Accept Licenses
+      - name: Accept Android Licenses
         run: |
-          sdkmanager --install \
+          yes | "$SDKMANAGER" --licenses || true
+
+      # 5. Install SDK Packages
+      - name: Install Android SDK
+        run: |
+          "$SDKMANAGER" --install \
+            "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0" \
             "ndk;27.0.12077973"
 
-      # 6. Find CarromX Source
+      # 6. Locate CarromX Source
       - name: Locate CarromX Overlay
         id: source
         run: |
-          echo "Searching CarromX source..."
-
-          SOURCE_FILE=$(find . \
-            -type f \
+          SOURCE_FILE=$(find . -type f \
             -path '*/overlay/app/build.gradle' \
             -print -quit)
 
           if [ -z "$SOURCE_FILE" ]; then
-            echo "ERROR: CarromX overlay not found!"
-            echo "Repository directory structure:"
+            echo "ERROR: overlay/app/build.gradle not found"
             find . -maxdepth 5 -type f | head -200
             exit 1
           fi
 
           SOURCE_DIR="${SOURCE_FILE%/build.gradle}"
 
-          echo "Source found: $SOURCE_DIR"
+          echo "Found: $SOURCE_DIR"
           echo "source_dir=$SOURCE_DIR" >> "$GITHUB_OUTPUT"
 
-      # 7. Clone BlackBox Engine
+      # 7. Clone BlackBox
       - name: Clone BlackBox Engine
         run: |
           git clone https://github.com/JDKaintscared/BlackBox.git engine
@@ -77,15 +88,16 @@ jobs:
 
           git checkout f7bc7e94e487fd4c49c7075bafbbddbf2dfca49b
 
-      # 8. Apply CarromX Source
+      # 8. Apply CarromX Overlay
       - name: Apply CarromX Source
         run: |
           SOURCE_DIR="${{ steps.source.outputs.source_dir }}"
 
-          echo "Applying CarromX files..."
+          echo "Applying source: $SOURCE_DIR"
 
           rm -rf engine/app/src/main/java
           rm -rf engine/app/src/main/res
+          rm -rf engine/app/src/main/assets
 
           cp -a "$SOURCE_DIR/." engine/app/
 
@@ -93,7 +105,7 @@ jobs:
             's/29.0.13846066/27.0.12077973/g' \
             engine/Bcore/build.gradle
 
-          echo "CarromX source applied successfully!"
+          echo "Overlay applied successfully"
 
       # 9. Setup Gradle
       - name: Setup Gradle
@@ -101,7 +113,7 @@ jobs:
         with:
           gradle-version: '8.13'
 
-      # 10. Build Release APK
+      # 10. Build APK
       - name: Build Release APK
         run: |
           gradle -p engine \
@@ -109,7 +121,13 @@ jobs:
             --no-daemon \
             --stacktrace
 
-      # 11. Upload APK
+      # 11. Verify APK
+      - name: Verify APK
+        run: |
+          find engine/app/build/outputs/apk \
+            -type f -name "*.apk"
+
+      # 12. Upload APK
       - name: Upload CarromX APK
         uses: actions/upload-artifact@v4
         with:
@@ -118,9 +136,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # 12. Build Information
+      # 13. Build Summary
       - name: Build Summary
         if: success()
         run: |
-          echo "CarromX APK build completed!"
+          echo "CarromX APK Build Successful!"
           ls -lh engine/app/build/outputs/apk/release/
