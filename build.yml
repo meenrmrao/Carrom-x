@@ -1,0 +1,48 @@
+name: build-apk
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: SDK components
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
+
+      - name: Clone engine
+        run: |
+          git clone https://github.com/JDKaintscared/BlackBox.git engine
+          cd engine
+          git checkout f7bc7e94e487fd4c49c7075bafbbddbf2dfca49b
+
+      - name: Apply overlay
+        run: |
+          rm -rf engine/app/src/main/java engine/app/src/main/res engine/app/src/main/assets
+          cp -r overlay/app/. engine/app/
+          sed -i 's/29.0.13846066/27.0.12077973/g' engine/Bcore/build.gradle
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Assemble
+        run: gradle -p engine :app:assembleRelease --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CarromX-apk
+          path: engine/app/build/outputs/apk/release/*.apk
