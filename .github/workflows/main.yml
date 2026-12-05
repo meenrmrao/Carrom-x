@@ -1,168 +1,91 @@
 
-name: CarromX APK Build
+package com.carromx.launcher
 
-on:
-  push:
-    branches:
-      - main
-      - master
-  workflow_dispatch:
+import android.content.pm.PackageInfo
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
 
-permissions:
-  contents: read
+class AppAdapter(
+    private val onClick: (PackageInfo) -> Unit,
+    private val onMore: (PackageInfo) -> Unit
+) : RecyclerView.Adapter<AppAdapter.VH>() {
 
-jobs:
-  build:
-    name: Build CarromX APK
-    runs-on: ubuntu-latest
+    private val data = mutableListOf<PackageInfo>()
 
-    steps:
-      # 1. Checkout Repository
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+    fun submit(items: List<PackageInfo>) {
+        data.clear()
+        data.addAll(items)
+        notifyDataSetChanged()
+    }
 
-      # 2. Setup Java
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+        val view = LayoutInflater.from(parent.context)
+            .inflate(R.layout.item_app, parent, false)
+        return VH(view)
+    }
 
-      # 3. Configure Android SDK
-      - name: Configure Android SDK
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
+    override fun getItemCount(): Int = data.size
 
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager | sort -V | tail -n 1)
+    override fun onBindViewHolder(holder: VH, position: Int) {
+        holder.bind(data[position])
+    }
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: SDK Manager not found"
-            exit 1
-          fi
+    inner class VH(view: View) : RecyclerView.ViewHolder(view) {
 
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+        private val icon: ImageView = view.findViewById(R.id.icon)
+        private val name: TextView = view.findViewById(R.id.name)
+        private val pkg: TextView = view.findViewById(R.id.pkg)
+        private val more: ImageButton = view.findViewById(R.id.more)
 
-      # 4. Accept Licenses
-      - name: Accept Android Licenses
-        run: |
-          yes | "$SDKMANAGER" --licenses
+        fun bind(info: PackageInfo) {
+            val ctx = itemView.context
 
-      # 5. Install Android SDK
-      - name: Install Android SDK
-        run: |
-          "$SDKMANAGER" --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;27.0.12077973"
+            pkg.text = info.packageName
 
-      # 6. Extract CarromX ZIP
-      - name: Extract CarromX ZIP
-        run: |
-          mkdir -p extracted
+            var label = info.packageName
+            var drawable =
+                ctx.getDrawable(android.R.drawable.sym_def_app_icon)
 
-          ZIP_FILE=$(find . -maxdepth 3 \
-            -type f -iname 'CarromX.zip' -print -quit)
+            try {
+                val pm = ctx.packageManager
+                val appInfo = info.applicationInfo
 
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: CarromX.zip not found"
-            find . -maxdepth 3 -type f
-            exit 1
-          fi
+                if (appInfo != null) {
+                    val archive = pm.getPackageArchiveInfo(
+                        appInfo.sourceDir,
+                        0
+                    )
 
-          echo "ZIP found: $ZIP_FILE"
+                    val ai = archive?.applicationInfo ?: appInfo
 
-          unzip -o "$ZIP_FILE" -d extracted
+                    ai.sourceDir = appInfo.sourceDir
+                    ai.publicSourceDir = appInfo.publicSourceDir
 
-          echo "ZIP extracted successfully"
+                    label = ai.loadLabel(pm).toString()
 
-      # 7. Locate CarromX Source
-      - name: Locate CarromX Overlay
-        id: source
-        run: |
-          SOURCE_FILE=$(find extracted \
-            -type f \
-            -path '*/overlay/app/build.gradle' \
-            -print -quit)
+                    ai.loadIcon(pm)?.let {
+                        drawable = it
+                    }
+                }
+            } catch (e: Exception) {
+                // Keep default application icon and package name
+            }
 
-          if [ -z "$SOURCE_FILE" ]; then
-            echo "ERROR: overlay/app/build.gradle not found"
-            find extracted -maxdepth 7 -type f
-            exit 1
-          fi
+            name.text = label
+            icon.setImageDrawable(drawable)
 
-          SOURCE_DIR="${SOURCE_FILE%/build.gradle}"
+            itemView.setOnClickListener {
+                onClick(info)
+            }
 
-          echo "CarromX Source: $SOURCE_DIR"
-
-          echo "source_dir=$SOURCE_DIR" >> "$GITHUB_OUTPUT"
-
-      # 8. Clone BlackBox Engine
-      - name: Clone BlackBox Engine
-        run: |
-          git clone https://github.com/JDKaintscared/BlackBox.git engine
-
-          cd engine
-
-          git checkout f7bc7e94e487fd4c49c7075bafbbddbf2dfca49b
-
-      # 9. Apply CarromX Source
-      - name: Apply CarromX Source
-        run: |
-          SOURCE_DIR="${{ steps.source.outputs.source_dir }}"
-
-          echo "Applying CarromX Source..."
-
-          rm -rf engine/app/src/main/java
-          rm -rf engine/app/src/main/res
-          rm -rf engine/app/src/main/assets
-
-          cp -a "$SOURCE_DIR/." engine/app/
-
-          sed -i \
-            's/29.0.13846066/27.0.12077973/g' \
-            engine/Bcore/build.gradle
-
-          echo "CarromX Source Applied Successfully"
-
-      # 10. Setup Gradle
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
-
-      # 11. Build Release APK
-      - name: Build Release APK
-        run: |
-          gradle -p engine \
-            :app:assembleRelease \
-            --no-daemon \
-            --stacktrace
-
-      # 12. Verify APK
-      - name: Verify APK
-        run: |
-          echo "Searching generated APK..."
-
-          find engine/app/build/outputs/apk \
-            -type f -name "*.apk"
-
-      # 13. Upload APK
-      - name: Upload CarromX APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: CarromX-APK
-          path: engine/app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      # 14. Build Summary
-      - name: Build Summary
-        if: success()
-        run: |
-          echo "CarromX BUILD SUCCESSFUL!"
-
-          ls -lh engine/app/build/outputs/apk/release/
+            more.setOnClickListener {
+                onMore(info)
+            }
+        }
+    }
+}
