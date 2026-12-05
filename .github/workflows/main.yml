@@ -24,11 +24,18 @@ jobs:
           java-version: '21'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+          packages: platform-tools
+
+      - name: Accept SDK Licenses
+        run: |
+          yes | sdkmanager --licenses
 
       - name: Install SDK Components
         run: |
-          yes | sdkmanager --licenses || true
           sdkmanager --install \
             "platforms;android-35" \
             "build-tools;35.0.0" \
@@ -40,12 +47,10 @@ jobs:
           cd engine
           git checkout f7bc7e94e487fd4c49c7075bafbbddbf2dfca49b
 
-      - name: Apply CarromX Files
+      - name: Apply CarromX Source
         run: |
           rm -rf engine/app/src/main/java
           rm -rf engine/app/src/main/res
-          rm -rf engine/app/src/main/assets
-
           cp -r overlay/app/. engine/app/
 
           sed -i 's/29.0.13846066/27.0.12077973/g' engine/Bcore/build.gradle
