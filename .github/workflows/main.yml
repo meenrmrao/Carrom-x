@@ -1,81 +1,67 @@
-name: build-apk
+
+name: CarromX APK Build
 
 on:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
-env:
-  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-  ANDROID_HOME: /usr/local/lib/android/sdk
-
 jobs:
-  apk:
+  build:
+    name: Build CarromX APK
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-      - name: Unpack project
-        run: |
-          unzip -q CarromX.zip -d project
-          cp -a project/CarromX/. .
-          rm -rf project CarromX.zip
-          ls -a
-
-      - uses: actions/setup-java@v4
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: SDK and NDK
-        run: |
-          SM="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SM" --licenses > /dev/null 2>&1 || true
-          "$SM" --install "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
-          VER=$(ls "$ANDROID_SDK_ROOT/ndk" 2>/dev/null | head -1)
-          if [ -z "$VER" ]; then
-            VER=27.0.12077973
-            "$SM" --install "ndk;$VER" > /dev/null 2>&1 || true
-          fi
-          echo "NDK_VER=$VER" >> "$GITHUB_ENV"
-          echo "Using NDK: $VER"
-          ls "$ANDROID_SDK_ROOT/ndk"
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Clone engine
+      - name: Install SDK Components
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.0.12077973"
+
+      - name: Clone BlackBox Engine
         run: |
           git clone https://github.com/JDKaintscared/BlackBox.git engine
           cd engine
           git checkout f7bc7e94e487fd4c49c7075bafbbddbf2dfca49b
 
-      - name: Apply overlay
+      - name: Apply CarromX Files
         run: |
-          rm -rf engine/app/src/main/java engine/app/src/main/res engine/app/src/main/assets
-          cp -r overlay/app/. engine/app/
-          sed -i "s/29.0.13846066/${NDK_VER}/g" engine/Bcore/build.gradle
-          grep -n "ndkVersion" engine/Bcore/build.gradle || true
-          mkdir -p engine/app/src/main/assets
-          if [ -f gameguardian.apk ]; then cp gameguardian.apk engine/app/src/main/assets/gameguardian.apk; fi
-          echo "--- app manifest ---"
-          head -20 engine/app/src/main/AndroidManifest.xml
+          rm -rf engine/app/src/main/java
+          rm -rf engine/app/src/main/res
+          rm -rf engine/app/src/main/assets
 
-      - uses: gradle/actions/setup-gradle@v4
+          cp -r overlay/app/. engine/app/
+
+          sed -i 's/29.0.13846066/27.0.12077973/g' engine/Bcore/build.gradle
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
 
-      - name: Assemble
+      - name: Build Release APK
         run: |
-          set -o pipefail
-          gradle -p engine :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee build.log
+          gradle -p engine :app:assembleRelease --stacktrace
 
-      - name: Error summary
-        if: failure()
-        run: |
-          echo "===== BUILD FAILURE ====="
-          grep -n -A 40 -E "FAILURE:|error:|e: file|Manifest merger failed|AAPT|Execution failed" build.log | head -200
-          echo "===== END ====="
-
-      - uses: actions/upload-artifact@v4
-        if: success()
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: CarromX-apk
+          name: CarromX-APK
           path: engine/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
