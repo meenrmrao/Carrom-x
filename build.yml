@@ -11,6 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Unpack project
+        run: |
+          unzip -q CarromX.zip -d project
+          cp -a project/CarromX/. .
+          rm -rf project CarromX.zip
+          ls -a
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -34,6 +41,8 @@ jobs:
           rm -rf engine/app/src/main/java engine/app/src/main/res engine/app/src/main/assets
           cp -r overlay/app/. engine/app/
           sed -i 's/29.0.13846066/27.0.12077973/g' engine/Bcore/build.gradle
+          mkdir -p engine/app/src/main/assets
+          if [ -f gameguardian.apk ]; then cp gameguardian.apk engine/app/src/main/assets/gameguardian.apk; fi
 
       - uses: gradle/actions/setup-gradle@v4
         with:
