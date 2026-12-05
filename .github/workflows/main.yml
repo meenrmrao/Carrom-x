@@ -8,32 +8,36 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build CarromX APK
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Download Repository
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # 2. Java Setup
       - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
+      # 3. Android SDK Setup
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: false
-          packages: platform-tools
+        uses: android-actions/setup-android@v3
 
+      # 4. Accept Android Licenses
       - name: Accept SDK Licenses
         run: |
-          yes | sdkmanager --licenses
+          yes | sdkmanager --licenses > /dev/null || true
 
+      # 5. Install Android SDK and NDK
       - name: Install SDK Components
         run: |
           sdkmanager --install \
@@ -41,32 +45,82 @@ jobs:
             "build-tools;35.0.0" \
             "ndk;27.0.12077973"
 
+      # 6. Find CarromX Source
+      - name: Locate CarromX Overlay
+        id: source
+        run: |
+          echo "Searching CarromX source..."
+
+          SOURCE_FILE=$(find . \
+            -type f \
+            -path '*/overlay/app/build.gradle' \
+            -print -quit)
+
+          if [ -z "$SOURCE_FILE" ]; then
+            echo "ERROR: CarromX overlay not found!"
+            echo "Repository directory structure:"
+            find . -maxdepth 5 -type f | head -200
+            exit 1
+          fi
+
+          SOURCE_DIR="${SOURCE_FILE%/build.gradle}"
+
+          echo "Source found: $SOURCE_DIR"
+          echo "source_dir=$SOURCE_DIR" >> "$GITHUB_OUTPUT"
+
+      # 7. Clone BlackBox Engine
       - name: Clone BlackBox Engine
         run: |
           git clone https://github.com/JDKaintscared/BlackBox.git engine
+
           cd engine
+
           git checkout f7bc7e94e487fd4c49c7075bafbbddbf2dfca49b
 
+      # 8. Apply CarromX Source
       - name: Apply CarromX Source
         run: |
+          SOURCE_DIR="${{ steps.source.outputs.source_dir }}"
+
+          echo "Applying CarromX files..."
+
           rm -rf engine/app/src/main/java
           rm -rf engine/app/src/main/res
-          cp -r overlay/app/. engine/app/
 
-          sed -i 's/29.0.13846066/27.0.12077973/g' engine/Bcore/build.gradle
+          cp -a "$SOURCE_DIR/." engine/app/
 
+          sed -i \
+            's/29.0.13846066/27.0.12077973/g' \
+            engine/Bcore/build.gradle
+
+          echo "CarromX source applied successfully!"
+
+      # 9. Setup Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
 
+      # 10. Build Release APK
       - name: Build Release APK
         run: |
-          gradle -p engine :app:assembleRelease --stacktrace
+          gradle -p engine \
+            :app:assembleRelease \
+            --no-daemon \
+            --stacktrace
 
-      - name: Upload APK
+      # 11. Upload APK
+      - name: Upload CarromX APK
         uses: actions/upload-artifact@v4
         with:
           name: CarromX-APK
           path: engine/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+          retention-days: 7
+
+      # 12. Build Information
+      - name: Build Summary
+        if: success()
+        run: |
+          echo "CarromX APK build completed!"
+          ls -lh engine/app/build/outputs/apk/release/
